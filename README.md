@@ -136,5 +136,4 @@ LLM output is non-deterministic (`temperature: 0.1`), but all numeric results co
 
 ## Code Link
 
-> Replace with your public GitHub / Kaggle repo URL before submission:
-> `https://github.com/YOUR_USERNAME/ay-tech-data-analysis-agent`
+> **Code repository:** https://github.com/dancun-source/ay-tech-data-analysis-agent
