@@ -385,6 +385,11 @@ def _coerce_numeric_series(series: pd.Series) -> pd.Series:
         s = str(v).strip()
         if not s or s.lower() in ("nan", "none", "-", "—"):
             return np.nan
+        # Remove Wikipedia citation/footnote markers BEFORE digit stripping,
+        # otherwise "21,546,403[1]" becomes 215464031 and "[n 11]" becomes 111.
+        s = re.sub(r"\[[^\]]*\]", "", s).strip()
+        if not s or s.lower() in ("nan", "none", "-", "—"):
+            return np.nan
         mult = 1.0
         m = re.search(r"([TBKM])\b", s, re.I)
         if m:
