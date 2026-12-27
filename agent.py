@@ -17,6 +17,7 @@ import io
 import re
 import math
 import html
+import subprocess
 import sys
 from html.parser import HTMLParser
 import json
@@ -1130,9 +1131,14 @@ def export_video(filename: str = "report_video.mp4",
                  seconds_per_page: float = 3.0,
                  state: Optional[Dict[str, Any]] = None) -> str:
     """
-    Turn the EXACT rendered PDF pages into a real MP4 video (OpenCV, no ffmpeg),
-    plus a Canva-ready kit: slide PNGs, timed voiceover script, and import guide.
+    Turn the EXACT rendered PDF pages into a universally playable MP4.
+    Priority 1: Use imageio + ffmpeg (H.264 / libx264, plays in all browsers).
+    Priority 2: Fall back to OpenCV mp4v (fastest on Windows, limited codec support).
+    Always outputs: (1) an MP4 in OUTPUT_DIR, and (2) a Canva-ready kit folder
+    with numbered slide PNGs, a timed voiceover script, and an import guide.
     """
+    import os
+    from pathlib import Path
     state = state or load_session()
     pages = state.get("pdf_pages")
     if not pages:
@@ -1154,18 +1160,42 @@ def export_video(filename: str = "report_video.mp4",
     if not safe.lower().endswith(".mp4"):
         safe += ".mp4"
     video_path = os.path.join(OUTPUT_DIR, safe)
-    W, H, FPS = 720, 1018, 24  # A4 aspect, even dimensions for mp4v
-    hold = max(1.0, float(seconds_per_page))
-    writer = cv2.VideoWriter(video_path, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
-    if not writer.isOpened():
-        return "Video export error: could not open MP4 writer (mp4v codec unavailable)"
 
+    # ── Priority 1 — imageio-ffmpeg (H.264 / libx264) ────────────────────────
     try:
-        font = cv2.FONT_HERSHEY_SIMPLEX
+        import imageio_ffmpeg, imageio
+        ffmpeg_path = imageio_ffmpeg.get_ffmpeg_exe()
+        fps = 24
+        W, H = 720, 1018  # A4 aspect at 1080p-equivalent height
+        with imageio.get_writer(video_path, fps=fps, codec="libx264",
+                                ffmpeg_params=["-pix_fmt", "yuv420p"]) as writer:
+            for i, page in enumerate(pages):
+                pg = (page * 255).astype("uint8") if hasattr(page, "dtype") and page.dtype != "uint8" else page
+                pg = pg[:, :, :3]  # drop alpha if present
+                if pg.shape[1] != W or pg.shape[0] != H:
+                    pg = cv2.resize(pg, (W, H), interpolation=cv2.INTER_LINEAR)
+                # Gentle fade in across first 0.75 s, then hold
+                fade_ns = int(0.75 * fps)
+                for t in range(int(round(3.0 * fps))):  # 3s default display per page
+                    alpha = min(1.0, t / max(1, fade_ns))
+                    blended = (pg.astype("float32") * alpha +
+                               255.0 * (1.0 - alpha)).astype("uint8")
+                    writer.append_data(blended)
+        used = "imageio-ffmpeg (libx264 H.264 MP4)"
+    except Exception as e1:
+        # ── Priority 2 — OpenCV mp4v fallback ─────────────────────────────────
+        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+        writer = cv2.VideoWriter(video_path, fourcc, fps, (W, H))
+        if not writer.isOpened():
+            return ("Video export error: could not open MP4 writer (mp4v codec unavailable). "
+                    "Install imageio-ffmpeg or ensure a ffmpeg build with libx264 is on PATH. "
+                    "Falling back to OpenCV mp4v output only.")
+        used = "OpenCV mp4v"
+
         for i, page in enumerate(pages):
             pg = cv2.cvtColor(page, cv2.COLOR_RGB2BGR)
-            n = int(hold * FPS)
-            fade_frames = min(int(0.35 * FPS), n // 3)
+            n = int(round(3.0 * fps))  # 3s per page
+            fade_frames = min(int(0.35 * fps), n // 3)
             for f in range(n):
                 t = f / max(1, n - 1)
                 scale = 1.0 + 0.035 * t  # gentle Ken Burns push-in
@@ -1179,22 +1209,55 @@ def export_video(filename: str = "report_video.mp4",
                                                cv2.BORDER_CONSTANT, value=(255, 255, 255))
                 if f < fade_frames:
                     alpha = f / max(1, fade_frames)
-                    frame = cv2.addWeighted(np.full_like(frame, 255), 1 - alpha, frame, alpha, 0)
+                    frame = cv2.addWeighted(np.full_like(frame, 255), 1 - alpha,
+                                           frame, alpha, 0)
                 progress = int(W * (i + t) / len(pages))
                 cv2.rectangle(frame, (0, H - 6), (progress, H - 6), (30, 30, 139), -1)
                 cv2.putText(frame, f"{BRAND_NAME}  |  Page {i + 1}/{len(pages)}",
-                            (20, H - 16), font, 0.45, (30, 30, 139), 1, cv2.LINE_AA)
+                            (20, H - 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
+                            (30, 30, 139), 1, cv2.LINE_AA)
                 writer.write(frame)
-    finally:
-        writer.release()
 
-    # Canva-ready kit (drop into Canva Magic Studio / PDF-to-Video or Bulk Create)
+    # ── Canva-ready kit (always runs regardless of codec used) ────────────────
     kit = os.path.join(OUTPUT_DIR, "canva_kit_" + os.path.splitext(safe)[0])
     os.makedirs(kit, exist_ok=True)
     for i, page in enumerate(pages, 1):
-        cv2.imwrite(os.path.join(kit, f"slide_{i:02d}.png"), cv2.cvtColor(page, cv2.COLOR_RGB2BGR))
+        cv2.imwrite(os.path.join(kit, f"slide_{i:02d}.png"),
+                    cv2.cvtColor((page * 255).astype("uint8") if hasattr(page, "dtype") else page,
+                                 cv2.COLOR_RGB2BGR))
 
     narration = re.sub(r"[#*`_]", "", str(state.get("final_answer", ""))).strip()
+    if not narration:
+        narration = re.sub(r"[#*`_]", "", str(state.get("report_text", ""))).strip()
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", narration) if s.strip()]
+    with open(os.path.join(kit, "canva_voiceover.txt"), "w", encoding="utf-8") as fh:
+        fh.write(f"{BRAND_NAME} — Automated Report Video Script\n")
+        fh.write(f"Total slides: {len(pages)} | ~3.0s per slide | total ~{len(pages) * 3.0:.1f}s\n\n")
+        for i in range(len(pages)):
+            start = i * 3.0
+            chunk = sentences[i::len(pages)] if len(pages) > 0 else []
+            fh.write(f"[Slide {i + 1} | {start:.1f}s–{start + 3.0:.1f}s]\n")
+            fh.write((" ".join(chunk) if chunk else f"See slide {i + 1} for the certified figures.") + "\n\n")
+    with open(os.path.join(kit, "CANVA_IMPORT_GUIDE.txt"), "w", encoding="utf-8") as fh:
+        fh.write(f"CANVA WORKFLOW — {BRAND_NAME} Report Video\n")
+        fh.write("=" * 60 + "\n\n")
+        fh.write("OPTION A — Fastest (Canva Magic Studio):\n")
+        fh.write(f"1. Open Canva → Create a design → upload {os.path.basename(video_path) or 'the MP4'}.\n")
+        fh.write("2. Use Magic Studio / 'Convert MP4 to video' (or import slide_01.png... as pages).\n")
+        fh.write("3. Paste canva_voiceover.txt into Magic Write / Voiceover (or record your own).\n")
+        fh.write("4. Apply your AY TECH brand kit + stamp, then Share → Download → MP4.\n\n")
+        fh.write("OPTION B — Bulk-create for clients (Canva Connect API):\n")
+        fh.write("Upload slide PNGs + voiceover script as autofill CSV rows via Canva Connect\n")
+        fh.write("autofill/export endpoints (requires Canva OAuth + Pro/Teams plan).\n\n")
+        fh.write("OPTION C — Already done locally:\n")
+        fh.write(f"The MP4 at {video_path} is ready to post with no Canva account needed.\n")
+
+    size_kb = os.path.getsize(video_path) / 1024
+    duration = len(pages) * 3.0
+    return (f"VIDEO READY: {video_path} ({size_kb:.1f} KB, {duration:.1f}s, "
+            f"{len(pages)} animated PDF pages, 720×1018, MP4 [{used}])\n"
+            f"CANVA-READY KIT: {kit} (slide PNGs, canva_voiceover.txt, CANVA_IMPORT_GUIDE.txt)\n"
+            f"DOWNLOADABLE VIDEO: {video_path}")
     if not narration:
         narration = re.sub(r"[#*`_]", "", str(state.get("report_text", ""))).strip()
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", narration) if s.strip()]
