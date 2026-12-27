@@ -283,9 +283,71 @@ def fetch_frankfurter(base: str = "USD", symbols: str = "EUR,GBP,JPY",
     }
 
 
+def fetch_companiesmarketcap(path: str = "/assets-by-market-cap/", limit: int = 100) -> Dict[str, Any]:
+    """
+    Parse the live CompaniesMarketCap HTML table using only stdlib + pandas
+    (no lxml/bs4 needed). Default page ranks all assets including gold,
+    silver, Bitcoin, ETFs and companies by market cap.
+    """
+    url = "https://companiesmarketcap.com" + (path if path.startswith("/") else "/" + path)
+    resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+    resp.raise_for_status()
+    html = resp.text
+    m = re.search(r"<table[^>]*marketcap-table.*?<tbody>(.*?)</tbody>", html, re.S | re.I)
+    if not m:
+        return {"error": "No marketcap-table found on " + url}
+    blocks = re.findall(r"<tr\b[^>]*>(.*?)</tr>", m.group(1), re.S | re.I)
+    records = []
+    for block in blocks:
+        tds = re.findall(r"<td\b([^>]*)>(.*?)</td>", block, re.S | re.I)
+        if len(tds) < 5:
+            continue
+        attrs0, body0 = tds[0]
+        rk = re.search(r'data-sort="(\d+)"', attrs0)
+        name = re.search(r'class="company-name"[^>]*>(.*?)</div>', tds[1][1], re.S)
+        code = re.search(r'class="company-code"[^>]*>.*?<span class="rank">\d+</span>(.*?)</div>',
+                         tds[1][1], re.S)
+        mc = re.search(r'data-sort="([\d.eE+-]+)"', tds[2][0])
+        pr = re.search(r'data-sort="([\d.eE+-]+)"', tds[3][0])
+        ch = re.search(r'percentage-(green|red)"[^>]*>\s*([-+]?[\d.]+)%', tds[3][1], re.S)
+        country = re.sub(r"<[^>]+>", "", tds[6][1]).strip() if len(tds) > 6 else ""
+        if not (rk and name and mc):
+            continue
+        records.append({
+            "Rank": int(rk.group(1)),
+            "Name": re.sub(r"<[^>]+>", "", name.group(1)).strip(),
+            "Code": re.sub(r"<[^>]+>", "", code.group(1)).strip() if code else "",
+            "Market_Cap_USD_B": round(float(mc.group(1)) / 1e9, 3),
+            "Price_USD": round(float(pr.group(1)) / 100.0, 2) if pr else None,
+            "Change_1d_Pct": abs(float(ch.group(2))) * (1 if ch.group(1) == "green" else -1) if ch else 0.0,
+            "Country": country,
+        })
+        if limit and len(records) >= int(limit):
+            break
+    if not records:
+        return {"error": "Parsed zero rows from " + url}
+    df = pd.DataFrame(records)
+    return {
+        "source": f"CompaniesMarketCap (LIVE real data): {url}",
+        "page": path,
+        "count": len(df),
+        "columns": list(df.columns),
+        "preview": df.head(5).to_dict(orient="records"),
+        "_df": df,
+    }
+
+
 def fetch_data_from_api(params: Dict[str, Any]) -> Dict[str, Any]:
     """Dispatch to a real live data source; falls back to sample only on network failure."""
     source = str(params.get("source", "yahoo")).lower()
+    if source in ("companiesmarketcap", "marketcap", "cmc", "assets"):
+        try:
+            return fetch_companiesmarketcap(
+                params.get("path", "/assets-by-market-cap/"),
+                params.get("limit", 100),
+            )
+        except Exception as e:
+            return {"error": f"CompaniesMarketCap fetch failed: {e}"}
     try:
         if source in ("yahoo", "stock", "stocks", "alphavantage") and ALPHA_VANTAGE_KEY == "YOUR_ALPHA_VANTAGE_KEY_HERE":
             return fetch_yahoo_chart(
@@ -927,6 +989,10 @@ AVAILABLE TOOLS (choose ONE per turn):
    - "yahoo" (stocks): {"source":"yahoo","symbol":"AAPL","period":"3mo"}
    - "coingecko" (crypto): {"source":"coingecko","coin":"bitcoin","days":30}
    - "frankfurter" (ECB FX rates): {"source":"frankfurter","base":"USD","symbols":"EUR,GBP","start":"2025-01-01","end":"2025-12-31"}
+   - "companiesmarketcap" (LIVE table of top assets: gold, BTC, ETFs, companies):
+       {"source":"companiesmarketcap","path":"/assets-by-market-cap/","limit":100}
+       df columns: Rank, Name, Code, Market_Cap_USD_B, Price_USD, Change_1d_Pct, Country
+       Other pages work too: "path":"/artificial-intelligence/largest-ai-companies-by-marketcap/"
    The full dataset becomes `df` for run_code. Use run_code for exact aggregates.
 3. run_code: Execute Python analysis code. Variables pd, np, plt, df are pre-loaded.
    Use print() or end with an expression to see output. No file/os imports allowed.
