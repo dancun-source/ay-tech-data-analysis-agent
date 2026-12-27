@@ -120,13 +120,11 @@ Each client gets an isolated folder, its own conversation memory, its own stampe
 |------|---------|
 | `agent.py` | Entire from-scratch agent (~1,500 lines) |
 | `sample_sales.csv` | 181-row realistic sales dataset |
-| `client_cafe_sales.csv` | 364-row cafe dataset with PII columns for redaction demo |
 | `clients_example.json` | Two-client white-label batch roster |
 | `CHALLENGES.md` | 11-level challenge ladder + client workflows |
 | `CAPSTONE_WRITEUP.md` | Kaggle-ready project writeup |
 | `VIDEO_SCRIPT.md` | Narrated demo video script + recording checklist |
-| `agent_outputs\` | Charts, reports, PDFs, session & memory JSON |
-| `clients\` | Per-client white-label outputs |
+| `agent_outputs\`, `clients\`, `client_cafe_sales.csv` | Generated locally at runtime (gitignored) |
 
 ---
 
