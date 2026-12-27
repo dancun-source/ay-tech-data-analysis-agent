@@ -88,6 +88,12 @@ python agent.py --interactive
 ```
 Ask several follow-ups in one session; type `export pdf` after any run to download it; type `exit` to quit.
 
+## Level 14 — Video of the Same PDF + Canva-Ready Kit
+```cmd
+python agent.py "Analyze this link https://companiesmarketcap.com/assets-by-market-cap/ , find the top 10 assets, total market cap and country distribution, save a bar chart, write a markdown report, advise me on the best thing to do, give me a downloadable PDF document and also generate a video of the same PDF with a Canva-ready kit"
+```
+`export_video` captures the **exact rendered PDF pages** and turns them into a real MP4 with fade + gentle Ken Burns motion (OpenCV `mp4v`, no ffmpeg), plus `agent_outputs\canva_kit_report_video\` containing numbered slide PNGs, a timed `canva_voiceover.txt`, and `CANVA_IMPORT_GUIDE.txt` for Canva Magic Studio / PDF-to-Video / Connect API autofill.
+
 ## Level 12 — Paste ANY Link: Auto Table Extraction + Grounded Advice
 ```cmd
 python agent.py "Analyze this link https://companiesmarketcap.com/assets-by-market-cap/ , find the top 10 assets, total market cap and country distribution, save a bar chart, write a markdown report, advise me on the best thing to do, and give me a downloadable PDF document"

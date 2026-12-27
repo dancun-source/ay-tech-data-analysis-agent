@@ -55,7 +55,7 @@ python agent.py "What was the total market cap of all 100 assets?"
 ## 2:20–2:50 — The Stamped PDF (the product)
 **Show:** Certification & Stamp page in browser preview.
 
-> "Here's why this is a deliverable, not just a chart: a multi-page PDF with text, charts, a realistic distressed **AY TECH** ink seal, and a fillable 'Reviewer Stamp / Sign Here' box. Click inside and type your signature — it's a real AcroForm field. AI drafts, a human certifies."
+> "Here's why this is a deliverable, not just a chart: a multi-page PDF with text, charts, a realistic distressed **AY TECH** ink seal, and a fillable 'Reviewer Stamp / Sign Here' box. Click inside and type your signature — it's a real AcroForm field. AI drafts, a human certifies. And one more tool turns these exact PDF pages into an MP4 video plus a Canva-ready slide and voiceover kit — so the same report becomes a shareable client video."
 
 ---
 

@@ -33,6 +33,7 @@ Get a free key at https://ai.google.dev/. **Never commit `.env`.**
 | `python agent.py --file sales.csv "query"` | Analyze your own CSV |
 | `python agent.py --interactive` | Multi-turn chat with persistent memory; type `export pdf` |
 | `python agent.py --pdf` | Regenerate the stamped PDF from the last run |
+| `python agent.py "Analyze <URL> ... give me a PDF and a video of the same PDF with a Canva-ready kit"` | Link → analysis + advice → stamped PDF → animated MP4 + Canva slide/voiceover kit |
 | `python agent.py --share` | Browser download server at `http://127.0.0.1:8000/` |
 | `python agent.py --memory` / `--reset-memory` | Inspect / clear conversation memory |
 | `python agent.py --brand "ACME" --outdir clients/acme --file sales.csv "query"` | White-label single client |
@@ -62,9 +63,9 @@ User query (plain English)
         │  THOUGHT / ACTION / ACTION_INPUT
         ▼
 ┌──────────────────────────────────────────────────────────┐
-│  Tool Dispatcher  (7 tools, sandboxed run_code)           │
+│  Tool Dispatcher  (8 tools, sandboxed run_code)           │
 │  load_data · fetch_data · run_code · perform_op           │
-│  generate_chart · write_report · export_pdf               │
+│  generate_chart · write_report · export_pdf · export_video │
 └──────────────────────────────────────────────────────────┘
         │  OBSERVATION (exact numbers, never raw DataFrame)
         ▼
@@ -77,6 +78,10 @@ User query (plain English)
    export_pdf: text pages + chart pages + CERTIFICATION page
                (distressed AY TECH / white-label ink seal +
                 AcroForm fillable "Reviewer Stamp / Sign Here")
+        │
+        ▼
+   export_video: same exact PDF pages -> animated MP4 (OpenCV)
+                 + Canva-ready kit (slide PNGs, voiceover, import guide)
 ```
 
 Key from-scratch pieces in `agent.py`:

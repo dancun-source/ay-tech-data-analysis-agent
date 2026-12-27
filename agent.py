@@ -1022,14 +1022,19 @@ def export_pdf(title: str = "Data Analysis Report",
         body.append("SAVED REPORT")
         body.append("=" * 90)
         body.append(report_text.replace("# ", "").replace("*", ""))
+    # Convert flag emoji (🇺🇸) to readable ISO codes (US) so matplotlib fonts render cleanly
+    body = [re.sub(r"[\U0001F1E6-\U0001F1FF]{2}",
+                   lambda m: "".join(chr(ord(c) - 0x1F1E6 + 65) for c in m.group(0)), line)
+            for line in body]
     lines = _wrap_lines("\n".join(body))
     pages: List[List[str]] = [lines[i:i + 54] for i in range(0, len(lines), 54)] or [["(empty)"]]
+    page_images: List[np.ndarray] = []  # exact rendered PDF pages, reused by export_video
 
     try:
         with PdfPages(path) as pdf:
             for page_num, page_lines in enumerate(pages, 1):
                 fig = Figure(figsize=(8.27, 11.69))
-                FigureCanvasAgg(fig)
+                canvas = FigureCanvasAgg(fig)
                 ax = fig.add_axes([0.07, 0.07, 0.86, 0.88])
                 ax.axis('off')
                 ax.text(0, 1.02, title, fontsize=16, fontweight='bold', va='top')
@@ -1037,24 +1042,28 @@ def export_pdf(title: str = "Data Analysis Report",
                         fontsize=8, color='gray', va='top')
                 ax.text(0, 0.95, "\n".join(page_lines), fontsize=8.5,
                         va='top', family='monospace', wrap=True)
+                canvas.draw()
+                page_images.append(np.asarray(canvas.buffer_rgba())[:, :, :3].copy())
                 pdf.savefig(fig)
                 plt.close(fig)
 
             if include_charts:
                 for chart in chart_paths:
                     fig = Figure(figsize=(8.27, 11.69))
-                    FigureCanvasAgg(fig)
+                    canvas = FigureCanvasAgg(fig)
                     ax = fig.add_axes([0.05, 0.08, 0.90, 0.85])
                     ax.imshow(plt.imread(chart))
                     ax.set_title(os.path.basename(chart), fontsize=11)
                     ax.axis('off')
+                    canvas.draw()
+                    page_images.append(np.asarray(canvas.buffer_rgba())[:, :, :3].copy())
                     pdf.savefig(fig)
                     plt.close(fig)
 
             # Final page: AY TECH official seal + stamp / sign-off area
             from matplotlib.patches import Rectangle
             fig = Figure(figsize=(8.27, 11.69))
-            FigureCanvasAgg(fig)
+            canvas = FigureCanvasAgg(fig)
             ax = fig.add_axes([0.06, 0.06, 0.88, 0.88])
             ax.axis('off')
             ax.text(0, 0.99, "CERTIFICATION & STAMP", fontsize=16,
@@ -1079,6 +1088,8 @@ def export_pdf(title: str = "Data Analysis Report",
                       extent=(0.57, 0.99, 0.52, 0.83), aspect='auto', zorder=3)
             ax.text(0.02, 0.12, f"{BRAND_NAME}  |  Verified analytical document",
                     fontsize=9, color='#8B1E1E', fontweight='bold')
+            canvas.draw()
+            page_images.append(np.asarray(canvas.buffer_rgba())[:, :, :3].copy())
             pdf.savefig(fig)
             plt.close(fig)
 
@@ -1089,6 +1100,9 @@ def export_pdf(title: str = "Data Analysis Report",
 
         # Make the reviewer stamp box an interactive fillable PDF field
         _add_fillable_stamp_field(path)
+        state["pdf_path"] = path
+        state["pdf_pages"] = page_images
+        state["pdf_title"] = title
 
         size_kb = os.path.getsize(path) / 1024
         return (f"PDF READY: {path} ({size_kb:.1f} KB, "
@@ -1105,6 +1119,109 @@ def export_document(format: str = "pdf", title: str = "Data Analysis Report",
     if str(format).lower() in ("pdf", "downloadable pdf", "document"):
         return export_pdf(title=title, filename=filename, state=state)
     return f"Unsupported document format '{format}' (use 'pdf')"
+
+
+def export_video(filename: str = "report_video.mp4",
+                 seconds_per_page: float = 3.0,
+                 state: Optional[Dict[str, Any]] = None) -> str:
+    """
+    Turn the EXACT rendered PDF pages into a real MP4 video (OpenCV, no ffmpeg),
+    plus a Canva-ready kit: slide PNGs, timed voiceover script, and import guide.
+    """
+    state = state or load_session()
+    pages = state.get("pdf_pages")
+    if not pages:
+        stem = os.path.splitext(os.path.basename(str(filename)))[0] or "analysis"
+        pdf_out = export_pdf(title=state.get("pdf_title", "Data Analysis Report"),
+                             filename=stem + ".pdf", state=state)
+        if "PDF READY" not in pdf_out:
+            return f"Video export failed while building PDF: {pdf_out}"
+        pages = state.get("pdf_pages") or []
+    if not pages:
+        return "Video export error: no PDF pages rendered"
+
+    try:
+        import cv2
+    except Exception as e:
+        return f"Video export error: OpenCV not available ({e})"
+
+    safe = os.path.basename(str(filename))
+    if not safe.lower().endswith(".mp4"):
+        safe += ".mp4"
+    video_path = os.path.join(OUTPUT_DIR, safe)
+    W, H, FPS = 720, 1018, 24  # A4 aspect, even dimensions for mp4v
+    hold = max(1.0, float(seconds_per_page))
+    writer = cv2.VideoWriter(video_path, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
+    if not writer.isOpened():
+        return "Video export error: could not open MP4 writer (mp4v codec unavailable)"
+
+    try:
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        for i, page in enumerate(pages):
+            pg = cv2.cvtColor(page, cv2.COLOR_RGB2BGR)
+            n = int(hold * FPS)
+            fade_frames = min(int(0.35 * FPS), n // 3)
+            for f in range(n):
+                t = f / max(1, n - 1)
+                scale = 1.0 + 0.035 * t  # gentle Ken Burns push-in
+                nw, nh = int(pg.shape[1] * scale), int(pg.shape[0] * scale)
+                zoomed = cv2.resize(pg, (nw, nh), interpolation=cv2.INTER_LINEAR)
+                y0, x0 = max(0, (nh - H) // 2), max(0, (nw - W) // 2)
+                frame = zoomed[y0:y0 + H, x0:x0 + W]
+                if frame.shape[0] < H or frame.shape[1] < W:
+                    frame = cv2.copyMakeBorder(frame, 0, H - frame.shape[0],
+                                               0, W - frame.shape[1],
+                                               cv2.BORDER_CONSTANT, value=(255, 255, 255))
+                if f < fade_frames:
+                    alpha = f / max(1, fade_frames)
+                    frame = cv2.addWeighted(np.full_like(frame, 255), 1 - alpha, frame, alpha, 0)
+                progress = int(W * (i + t) / len(pages))
+                cv2.rectangle(frame, (0, H - 6), (progress, H - 6), (30, 30, 139), -1)
+                cv2.putText(frame, f"{BRAND_NAME}  |  Page {i + 1}/{len(pages)}",
+                            (20, H - 16), font, 0.45, (30, 30, 139), 1, cv2.LINE_AA)
+                writer.write(frame)
+    finally:
+        writer.release()
+
+    # Canva-ready kit (drop into Canva Magic Studio / PDF-to-Video or Bulk Create)
+    kit = os.path.join(OUTPUT_DIR, "canva_kit_" + os.path.splitext(safe)[0])
+    os.makedirs(kit, exist_ok=True)
+    for i, page in enumerate(pages, 1):
+        cv2.imwrite(os.path.join(kit, f"slide_{i:02d}.png"), cv2.cvtColor(page, cv2.COLOR_RGB2BGR))
+
+    narration = re.sub(r"[#*`_]", "", str(state.get("final_answer", ""))).strip()
+    if not narration:
+        narration = re.sub(r"[#*`_]", "", str(state.get("report_text", ""))).strip()
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", narration) if s.strip()]
+    with open(os.path.join(kit, "canva_voiceover.txt"), "w", encoding="utf-8") as fh:
+        fh.write(f"{BRAND_NAME} — Automated Report Video Script\n")
+        fh.write(f"Total slides: {len(pages)} | {hold:.1f}s per slide\n\n")
+        for i in range(len(pages)):
+            start = i * hold
+            chunk = sentences[i::len(pages)]
+            fh.write(f"[Slide {i + 1} | {start:.1f}s–{start + hold:.1f}s]\n")
+            fh.write((" ".join(chunk) if chunk else f"See slide {i + 1} for the certified figures.") + "\n\n")
+    pdf_path = state.get("pdf_path", "")
+    with open(os.path.join(kit, "CANVA_IMPORT_GUIDE.txt"), "w", encoding="utf-8") as fh:
+        fh.write(f"CANVA WORKFLOW — {BRAND_NAME} Report Video\n")
+        fh.write("=" * 60 + "\n\n")
+        fh.write("OPTION A — Fastest (Canva Magic Studio):\n")
+        fh.write(f"1. Open Canva -> Create a design -> upload {os.path.basename(pdf_path) or 'the PDF'}.\n")
+        fh.write("2. Use Magic Studio / 'Convert PDF to video' (or import slide_01.png... as pages).\n")
+        fh.write("3. Paste canva_voiceover.txt into Magic Write / Voiceover (or record your own).\n")
+        fh.write("4. Apply your AY TECH brand kit + stamp, then Share -> Download -> MP4.\n\n")
+        fh.write("OPTION B — Bulk-create for clients (Canva Connect API):\n")
+        fh.write("Upload slide PNGs + voiceover script as autofill CSV rows via Canva Connect\n")
+        fh.write("autofill/export endpoints (requires Canva OAuth + Pro/Teams plan).\n\n")
+        fh.write("OPTION C — Already done locally:\n")
+        fh.write(f"The MP4 at {video_path} is ready to post with no Canva account needed.\n")
+
+    size_kb = os.path.getsize(video_path) / 1024
+    duration = len(pages) * hold
+    return (f"VIDEO READY: {video_path} ({size_kb:.1f} KB, {duration:.1f}s, "
+            f"{len(pages)} animated PDF pages, {W}x{H}, MP4)\n"
+            f"CANVA-READY KIT: {kit} (slide PNGs, canva_voiceover.txt, CANVA_IMPORT_GUIDE.txt)\n"
+            f"DOWNLOADABLE VIDEO: {video_path}")
 
 
 # ============================================================================
@@ -1140,8 +1257,12 @@ AVAILABLE TOOLS (choose ONE per turn):
 6. write_report: Save a markdown report to disk.
    Params: {"title":"...","findings":["..."],"conclusions":["..."],"filename":"report.md"}
 7. export_pdf: Build a DOWNLOADABLE multi-page PDF with the final answer, report, and all charts.
-   Call this LAST, after analysis/report/charts are done, when the user asks for a PDF/document/download.
+   Call this after analysis/report/charts are done, when the user asks for a PDF/document/download.
    Params: {"title":"...","filename":"analysis_report.pdf"}
+8. export_video: Turn the EXACT generated PDF pages into a real MP4 video (animated slides +
+   fade/Ken Burns) AND a Canva-ready kit (slide PNGs, voiceover script, Canva import guide).
+   Call this LAST when the user asks for a video / MP4 / Canva / reel / animated PDF.
+   Params: {"filename":"report_video.mp4","seconds_per_page":3.0}
 
 STRICT RESPONSE FORMAT:
 THOUGHT: [brief reasoning about the single next step]
@@ -1194,10 +1315,11 @@ def _extract_json_object(text: str, start: int) -> Optional[str]:
 def parse_agent_response(text: str) -> Optional[Dict[str, Any]]:
     """Parse LLM output into thought / action / action_input / final_answer."""
     try:
-        thought_match = re.search(r'THOUGHT:\s*(.+?)\n', text, re.DOTALL)
+        thought_match = re.search(r'(?m)^\s*THOUGHT:\s*(.+?)\n', text, re.DOTALL)
         thought = thought_match.group(1).strip() if thought_match else "No thought found"
 
-        action_match = re.search(r'ACTION:\s*(\w+)([^\n]*)', text)
+        # Anchor to a line start so "TOP ACTION:" inside advice is NOT mistaken for a tool call
+        action_match = re.search(r'(?m)^\s*ACTION:\s*(\w+)([^\n]*)', text)
         action = action_match.group(1) if action_match else None
 
         # ACTION_INPUT may be on its own line OR inline after ACTION:
@@ -1299,9 +1421,16 @@ def execute_tool(action: str, action_input: Optional[Dict],
             state=session_state,
         )
 
+    elif action in ("export_video", "generate_video", "make_video", "pdf_to_video"):
+        return export_video(
+            filename=args.get("filename", "report_video.mp4"),
+            seconds_per_page=args.get("seconds_per_page", 3.0),
+            state=session_state,
+        )
+
     else:
         return ("Unknown action: " + action + ". Valid: load_data, fetch_data, run_code, "
-                "perform_op, generate_chart, write_report, export_pdf")
+                "perform_op, generate_chart, write_report, export_pdf, export_video")
 
 
 def try_create_dataframe(api_result: Any) -> Optional[pd.DataFrame]:
@@ -1361,8 +1490,11 @@ def _required_tools(query: str) -> Dict[str, str]:
         required["load_data"] = "You must call load_data to load the dataset."
     if any(w in q for w in ("trend", "monthly", "group", "average", "correlat", "top ", "statistics", "analyze", "analysis")):
         required["analysis"] = "You must call run_code or perform_op to compute real numbers."
-    if any(w in q for w in ("pdf", "downloadable", "download ", "export document", "save as a document")):
-        required["export_pdf"] = "You must call export_pdf LAST to create the downloadable PDF."
+    video_requested = any(w in q for w in ("video", "mp4", "canva", "reel", "animated pdf", "movie"))
+    if video_requested or any(w in q for w in ("pdf", "downloadable", "download ", "export document", "save as a document")):
+        required["export_pdf"] = "You must call export_pdf to create the downloadable PDF (required before any video)."
+    if video_requested:
+        required["export_video"] = "You must call export_video LAST to create the MP4 and Canva-ready kit."
     if re.search(r"https?://", q):
         required["url_data"] = "You must call fetch_data with the exact URL from the query first."
     return required
@@ -1381,6 +1513,7 @@ def run_agent_loop(user_query: str, max_iterations: int = 8,
     report_path: Optional[str] = None
     report_text: str = ""
     pdf_filename: str = "analysis_report.pdf"
+    video_filename: str = "report_video.mp4"
     pdf_title: str = "Data Analysis Report"
     memory = load_memory()
     dataset_info: Optional[Dict[str, Any]] = None
@@ -1455,10 +1588,12 @@ TOOL HISTORY (all observations so far):
                 "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             }
             save_session(state)
-            # Regenerate PDF once the final grounded answer is known
+            # Regenerate PDF once the final grounded answer is known, then the video from it
             pdf_note = ""
-            if "export_pdf" in tools_used:
+            if "export_pdf" in tools_used or "export_video" in tools_used:
                 pdf_note = "\n\n" + export_pdf(title=pdf_title, filename=pdf_filename, state=state)
+            if "export_video" in tools_used:
+                pdf_note += "\n\n" + export_video(filename=video_filename, state=state)
             update_memory(memory, user_query, answer, dataset_info, numeric_observations)
             return f"{answer}\n\n(Generated by agent in {iteration + 1} iterations){pdf_note}"
 
@@ -1500,6 +1635,8 @@ TOOL HISTORY (all observations so far):
         elif action in ("export_pdf", "export_document", "download_pdf"):
             pdf_filename = str(action_input.get("filename", pdf_filename))
             pdf_title = str(action_input.get("title", pdf_title))
+        elif action in ("export_video", "generate_video", "make_video", "pdf_to_video"):
+            video_filename = str(action_input.get("filename", video_filename))
 
         # Remember dataset identity and exact numeric outputs for follow-ups
         if action in ("fetch_data", "load_data") and isinstance(result, dict):
@@ -1643,6 +1780,9 @@ def run_batch(config_path: str, max_iterations: int = 8) -> None:
 
 
 def main():
+    # Windows terminals default to cp1252 and crash on emoji in live country columns
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     global BRAND_NAME, REDACT_PII
     args = sys.argv[1:]
     default_path = None
