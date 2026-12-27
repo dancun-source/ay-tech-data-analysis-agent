@@ -88,7 +88,16 @@ python agent.py --interactive
 ```
 Ask several follow-ups in one session; type `export pdf` after any run to download it; type `exit` to quit.
 
-## Level 12 — Live CompaniesMarketCap Analysis (HTML table, no extra packages)
+## Level 12 — Paste ANY Link: Auto Table Extraction + Grounded Advice
+```cmd
+python agent.py "Analyze this link https://companiesmarketcap.com/assets-by-market-cap/ , find the top 10 assets, total market cap and country distribution, save a bar chart, write a markdown report, advise me on the best thing to do, and give me a downloadable PDF document"
+```
+Just include `https://...` anywhere in the query. The agent's FIRST action is `fetch_data {"url": "..."}` (stdlib `HTMLParser`, no lxml/bs4), then exact `run_code` aggregates, chart, report, PDF, and 3-5 actionable recommendations + one TOP ACTION grounded in observed numbers. Works on Wikipedia tables too:
+```cmd
+python agent.py "Analyze this link https://en.wikipedia.org/wiki/List_of_largest_companies_by_revenue , find the top 5 companies by revenue, total revenue of the top 10, and average profit, save a bar chart, write a markdown report, advise me on the best thing to do, and give me a downloadable PDF"
+```
+
+## Level 13 — Live CompaniesMarketCap Analysis (HTML table, no extra packages)
 ```cmd
 python agent.py "Fetch live data from CompaniesMarketCap (https://companiesmarketcap.com/assets-by-market-cap/) using source companiesmarketcap, compute the top 10 assets by market cap, total market cap, average 1-day change and country counts, save a bar chart of the top 10 market caps, write a markdown report, and give me a downloadable PDF document"
 ```

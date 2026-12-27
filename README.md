@@ -43,6 +43,7 @@ Get a free key at https://ai.google.dev/. **Never commit `.env`.**
 - **Yahoo Finance** — real stock history (`source: yahoo`, `symbol: AAPL`, `period: 3mo`)
 - **CoinGecko** — real crypto history (`source: coingecko`, `coin: bitcoin`, `days: 30`)
 - **Frankfurter / ECB** — real FX rates (`source: frankfurter`, `base: USD`, `symbols: EUR,GBP`, `start`, `end`)
+- **ANY URL** — paste a link into your query and the agent auto-extracts the main HTML table / CSV / JSON via `fetch_data {"url": "..."}` (stdlib `HTMLParser`, no lxml/bs4), analyzes it, and gives grounded recommendations
 - **CompaniesMarketCap** — live ranked table of top assets (gold, silver, Bitcoin, ETFs, companies): (`source: companiesmarketcap`, `path: "/assets-by-market-cap/"`, `limit: 100`). Other site pages work via `path`, e.g. `/artificial-intelligence/largest-ai-companies-by-marketcap/`
 - **Alpha Vantage** — optional, set `ALPHA_VANTAGE_KEY` in `agent.py`
 

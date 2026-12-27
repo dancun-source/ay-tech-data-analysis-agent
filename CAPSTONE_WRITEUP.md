@@ -89,6 +89,7 @@ All figures below came from **live APIs**, not synthetic samples:
 | CoinGecko (Bitcoin, 7d, 168 points) | Min / Max / Mean | **$44,670.51** / **$50,412.06** / **$47,338.55** |
 | Frankfurter / ECB (256 rows) | EUR / GBP / JPY mean & std | EUR **0.887 / 0.0404**, GBP **0.7593 / 0.0236**, JPY **149.6839 / 4.4821** (exact match to raw ECB data) |
 | CompaniesMarketCap (`/assets-by-market-cap/`, 100 live rows) | Top assets, total cap, avg 1d change | Gold **$25,355.21B**, Apple **$5,023.34B**, Alphabet **$3,555.43B**, Microsoft **$3,465.29B**, NVIDIA **$3,403.92B**; Top-100 total **$93,909.55B**, avg 1d change **+0.66%**, USA **58** assets |
+| Wikipedia (`List_of_largest_companies_by_revenue`, 50 rows) | Any-link auto-extract + advice | Amazon **$717.0B**, Walmart **$713.0B**, Top-10 total **$5,175.0B**, avg profit **$51.62B**; 4 grounded recommendations + TOP ACTION |
 | `sample_sales.csv` (181 × 7) | Revenue by region | West **168,239.74**, North **155,924.56**, South **135,464.89**, East **95,306.33** |
 
 ### Memory follow-up test (real conversation)

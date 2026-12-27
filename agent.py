@@ -16,7 +16,9 @@ import os
 import io
 import re
 import math
+import html
 import sys
+from html.parser import HTMLParser
 import json
 import time
 import textwrap
@@ -337,8 +339,137 @@ def fetch_companiesmarketcap(path: str = "/assets-by-market-cap/", limit: int = 
     }
 
 
+class _HTMLTableParser(HTMLParser):
+    """Tiny stdlib HTML table parser - no lxml/bs4 needed."""
+
+    def __init__(self):
+        super().__init__()
+        self.tables = []
+        self.cur_table = None
+        self.cur_row = None
+        self.cur_cell = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "table":
+            self.cur_table = []
+        elif tag == "tr" and self.cur_table is not None:
+            self.cur_row = []
+        elif tag in ("td", "th") and self.cur_row is not None:
+            self.cur_cell = {"th": tag == "th", "text": []}
+
+    def handle_data(self, data):
+        if self.cur_cell is not None:
+            self.cur_cell["text"].append(data)
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self.cur_cell is not None:
+            self.cur_row.append(self.cur_cell)
+            self.cur_cell = None
+        elif tag == "tr" and self.cur_row is not None:
+            if self.cur_row:
+                self.cur_table.append(self.cur_row)
+            self.cur_row = None
+        elif tag == "table" and self.cur_table is not None:
+            if self.cur_table:
+                self.tables.append(self.cur_table)
+            self.cur_table = None
+
+
+def _clean_html_cell(cell: Dict[str, Any]) -> str:
+    return re.sub(r"\s+", " ", html.unescape("".join(cell["text"]))).strip()
+
+
+def _coerce_numeric_series(series: pd.Series) -> pd.Series:
+    """Convert '$1,234.56', '3.5%', '$25.3 T' etc. into floats when mostly numeric."""
+    def conv(v):
+        s = str(v).strip()
+        if not s or s.lower() in ("nan", "none", "-", "—"):
+            return np.nan
+        mult = 1.0
+        m = re.search(r"([TBKM])\b", s, re.I)
+        if m:
+            mult = {"T": 1e12, "B": 1e9, "M": 1e6, "K": 1e3}[m.group(1).upper()]
+        s = re.sub(r"[^0-9.\-+]", "", s)
+        try:
+            return float(s) * mult
+        except ValueError:
+            return np.nan
+
+    converted = series.map(conv)
+    non_null = series.astype(str).str.strip()
+    valid = non_null[~non_null.isin(["", "nan", "None", "-", "—"])]
+    if len(valid) >= 2 and converted.notna().sum() / len(valid) >= 0.7:
+        return converted
+    return series
+
+
+def fetch_url_table(url: str) -> Dict[str, Any]:
+    """Fetch any URL (HTML table, CSV, or JSON) and return a clean DataFrame."""
+    resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+    resp.raise_for_status()
+    ctype = resp.headers.get("Content-Type", "").lower()
+
+    if "csv" in ctype or url.lower().endswith(".csv"):
+        df = pd.read_csv(io.StringIO(resp.text))
+    elif "json" in ctype or url.lower().endswith(".json"):
+        data = resp.json()
+        if isinstance(data, dict):
+            for key in ("data", "items", "results", "rows"):
+                if isinstance(data.get(key), list):
+                    data = data[key]
+                    break
+        df = pd.DataFrame(data)
+    else:
+        parser = _HTMLTableParser()
+        parser.feed(resp.text)
+        if not parser.tables:
+            return {"error": f"No HTML table found at {url}"}
+        # Pick the richest table (most rows x columns)
+        best = max(parser.tables, key=lambda t: len(t) * max((len(r) for r in t), default=0))
+        has_header = best and all(c["th"] for c in best[0])
+        rows = [[_clean_html_cell(c) for c in r] for r in (best[1:] if has_header else best)]
+        ncols = max(len(r) for r in rows)
+        cols = ([_clean_html_cell(c) for c in best[0]] if has_header else []) or []
+        if len(cols) != ncols:
+            cols = [f"Column_{i + 1}" for i in range(ncols)]
+        # Deduplicate column names
+        seen = {}
+        cols = [c or f"Column_{i + 1}" for i, c in enumerate(cols)]
+        for i, c in enumerate(cols):
+            if c in seen:
+                seen[c] += 1
+                cols[i] = f"{c}_{seen[c]}"
+            else:
+                seen[c] = 0
+        df = pd.DataFrame([r + [""] * (ncols - len(r)) for r in rows], columns=cols)
+        df = df[~df.apply(lambda row: all(str(v).strip() in ("", "nan", "None") for v in row), axis=1)]
+        for col in df.columns:
+            df[col] = _coerce_numeric_series(df[col])
+
+    if df.empty:
+        return {"error": f"Parsed an empty table from {url}"}
+    return {
+        "source": f"URL (LIVE): {url}",
+        "url": url,
+        "count": len(df),
+        "columns": list(df.columns),
+        "preview": df.head(5).to_dict(orient="records"),
+        "_df": df,
+    }
+
+
 def fetch_data_from_api(params: Dict[str, Any]) -> Dict[str, Any]:
     """Dispatch to a real live data source; falls back to sample only on network failure."""
+    url_param = params.get("url")
+    if url_param and str(url_param).startswith("http"):
+        from urllib.parse import urlparse
+        host = urlparse(str(url_param)).netloc.lower()
+        try:
+            if "companiesmarketcap.com" in host:
+                return fetch_companiesmarketcap(urlparse(str(url_param)).path or "/assets-by-market-cap/")
+            return fetch_url_table(str(url_param))
+        except Exception as e:
+            return {"error": f"URL fetch failed for {url_param}: {e}"}
     source = str(params.get("source", "yahoo")).lower()
     if source in ("companiesmarketcap", "marketcap", "cmc", "assets"):
         try:
@@ -985,7 +1116,9 @@ SYSTEM_PROMPT = """You are a rigorous Data Analysis Agent with access to tools.
 AVAILABLE TOOLS (choose ONE per turn):
 1. load_data: Load a CSV file or built-in sample dataset.
    Params: {"path": "sales.csv"} OR {"sample": "sales"} OR {"sample": "stocks"}
-2. fetch_data: Fetch REAL LIVE data (no API key needed). choose source:
+2. fetch_data: Fetch REAL LIVE data (no API key needed).
+   ANY URL works: {"url": "https://example.com/page-with-table"} -> auto-extracts the main HTML table/CSV/JSON into df.
+   Or choose source:
    - "yahoo" (stocks): {"source":"yahoo","symbol":"AAPL","period":"3mo"}
    - "coingecko" (crypto): {"source":"coingecko","coin":"bitcoin","days":30}
    - "frankfurter" (ECB FX rates): {"source":"frankfurter","base":"USD","symbols":"EUR,GBP","start":"2025-01-01","end":"2025-12-31"}
@@ -1026,6 +1159,10 @@ CRITICAL RULES:
 - Use 2-5 tool calls, then finish with FINAL_ANSWER.
 - ACTION_INPUT must be valid JSON with double quotes.
 - Work autonomously; never ask the user questions.
+- When a URL is provided, ALWAYS call fetch_data with {"url": "<that exact URL>"} FIRST.
+- When the user asks for advice / recommendations / "best thing to do", end FINAL_ANSWER with
+  3-5 concrete, actionable recommendations and one clear TOP ACTION, each justified with EXACT
+  numbers from OBSERVATIONs. Also put those recommendations in write_report conclusions.
 """
 
 def _extract_json_object(text: str, start: int) -> Optional[str]:
@@ -1113,6 +1250,8 @@ def execute_tool(action: str, action_input: Optional[Dict],
     args = action_input or {}
 
     if action == "load_data":
+        if args.get("url"):
+            return fetch_data_from_api({"url": args["url"]})
         # A client file passed via --file / batch always wins over a generic sample request
         use_path = args.get("path") or default_path
         result = load_dataset(path=use_path,
@@ -1224,6 +1363,8 @@ def _required_tools(query: str) -> Dict[str, str]:
         required["analysis"] = "You must call run_code or perform_op to compute real numbers."
     if any(w in q for w in ("pdf", "downloadable", "download ", "export document", "save as a document")):
         required["export_pdf"] = "You must call export_pdf LAST to create the downloadable PDF."
+    if re.search(r"https?://", q):
+        required["url_data"] = "You must call fetch_data with the exact URL from the query first."
     return required
 
 
@@ -1294,6 +1435,9 @@ TOOL HISTORY (all observations so far):
             for tool_name, reminder in required.items():
                 if tool_name == "analysis":
                     if not ({"run_code", "perform_op"} & tools_used):
+                        missing.append(reminder)
+                elif tool_name == "url_data":
+                    if not ({"fetch_data", "load_data"} & tools_used):
                         missing.append(reminder)
                 elif tool_name not in tools_used:
                     missing.append(reminder)
