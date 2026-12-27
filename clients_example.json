@@ -1,0 +1,20 @@
+{
+  "clients": [
+    {
+      "brand": "NORTHSTAR RETAIL",
+      "file": "sample_sales.csv",
+      "outdir": "clients/northstar",
+      "query": "Analyze total revenue by region and month, identify the top 3 regions and any trend, save a bar chart of revenue by region, and write a markdown report",
+      "pdf": "northstar_revenue_report.pdf",
+      "title": "Northstar Retail - Revenue Analysis"
+    },
+    {
+      "brand": "BLUEBIRD CAFE",
+      "file": "client_cafe_sales.csv",
+      "outdir": "clients/ay_cafe",
+      "query": "Analyze revenue by product category, find the best-selling category and average daily revenue, save a bar chart, and write a markdown report",
+      "pdf": "cafe_sales_report.pdf",
+      "title": "Daily Cafe Sales Report"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+# Secrets (never commit your Gemini key)
+.env
+*.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+venv_fix/
+.venv/
+venv/
+
+# Generated outputs & client data
+agent_outputs/
+clients/
+*.pdf
+*.png
+client_cafe_sales.csv
+
+# OS
+Thumbs.db
+.DS_Store
